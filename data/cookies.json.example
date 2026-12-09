@@ -1,0 +1,8 @@
+[
+  {
+    "domain": ".muse.ai",
+    "name": "hatch_sess",
+    "path": "/",
+    "value": "<replace-with-your-own-session-value>"
+  }
+]

@@ -54,6 +54,8 @@ node muse-daemon.cjs           # 常驻守护（默认：10s 轮询 + allow_alwa
 node work/muse-rpc.cjs list    # 查看审批列表（pending + 最近记录）
 ```
 
+> `data/cookies.json.example` 只是格式示例（占位符）；真实 `cookies.json` 是登录态，绝不提交、绝不外发。
+>
 > 首次启动时若 `data/cookies.json` 不存在 → **自动登录**（服务端流程会往邮箱发一封验证码邮件，**无需读取**）→ 建立会话开始工作。
 > 之后每 5 分钟自动做一次 token touch 滚动续期：**30 天内跑过一次，会话即永续**，平时不再需要重新登录。
 
@@ -135,6 +137,7 @@ data/                    # 持久化数据（不进版本库）
 ├── workers.conf.example
 ├── proxy.env            #   本机代理凭据（不进版本库）
 ├── cookies.json         #   会话（运行时生成）
+├── cookies.json.example #   会话文件格式示例（占位符，非真实会话）
 ├── muse-config.json     #   vmId 缓存（运行时生成）
 ├── token-last.json      #   最近一次 mint token 的时间（只记时间，token 本身不落盘）
 ├── login-state.json     #   自动登录节流状态（运行时生成）

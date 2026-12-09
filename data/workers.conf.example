@@ -1,0 +1,5 @@
+# Cloudflare Workers 出口（自动批准器专用单目标反向代理）
+# 把这个文件复制为同目录下的 workers.conf，把地址换成你自己部署的 Worker 地址
+# Worker 只转发 hatch.metaaivm.com（Noise WS）与 muse.ai（REST），见 worker/muse-approver-worker.js
+# workers.conf 已被 .gitignore 排除，不要把自己的地址提交到版本库
+WORKER_HOST=muse-approver.<你的账号>.workers.dev

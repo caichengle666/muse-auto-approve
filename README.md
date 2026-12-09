@@ -27,7 +27,7 @@ muse.ai 的 Agent VM 发起外联请求（如 `npm`、`curl`）时，若目标�
 
 ### 0. 前置条件
 - **Node.js ≥ 20.18**（建议 22 LTS）
-- **网络**：默认直连。若所在网络需要代理才能访问 muse.ai，设置环境变量 `MUSE_PROXY`（如 `MUSE_PROXY=http://127.0.0.1:7890`）即可让所有出网走该代理
+- **网络**：默认直连。若所在网络需要代理才能访问 muse.ai，设置环境变量 `MUSE_PROXY`（如 `MUSE_PROXY=http://127.0.0.1:7890`）即可让所有出网走该代理。若直连与代理都连不上 muse.ai（沙盒环境常见），改走自建的 Cloudflare Workers 出口，见下文「Workers 出口」
 - 一个 muse.ai 账号（邮箱 + 密码）
 
 ### 1. 安装
@@ -57,6 +57,56 @@ node work/muse-rpc.cjs list    # 查看审批列表（pending + 最近记录）
 > 首次启动时若 `data/cookies.json` 不存在 → **自动登录**（服务端流程会往邮箱发一封验证码邮件，**无需读取**）→ 建立会话开始工作。
 > 之后每 5 分钟自动做一次 token touch 滚动续期：**30 天内跑过一次，会话即永续**，平时不再需要重新登录。
 
+## Workers 出口（直连不通时）
+
+有些环境（尤其是 Muse 沙盒）直连、走代理都连不上 `muse.ai` / `hatch.metaaivm.com`，daemon 会循环 `fetch failed`。解法是**在你自己的 Cloudflare 账号上**部署一个单目标反向代理 Worker，daemon 改连这个 Worker，由它转发到 Meta。Worker 只转发 4 条路径（`/v1/noise`、`/api/session`、`/api/hatch/token`、`/api/auth/native/*`），其余一律 404；目标写死、不接受任意目标、不记日志，鉴权仍由 daemon 自带 token/cookie 透传。**每人部署自己的 Worker，不要共用别人的地址**——你的登录凭据会经它透传。
+
+### 1. 部署 Worker
+
+```bash
+cd worker
+cp wrangler.toml.example wrangler.toml   # name 改成你自己的 Worker 名
+npx wrangler deploy                      # 首次会让你登录自己的 Cloudflare 账号
+```
+
+部署后地址形如 `https://<name>.<你的账号>.workers.dev`。自检（把地址换成你的）：
+
+```bash
+curl -i https://<name>.<你的账号>.workers.dev/             # 应回 404（白名单生效）
+curl -i https://<name>.<你的账号>.workers.dev/api/session  # 无 cookie 应回 muse.ai 原样的 401
+```
+
+### 2. 让 daemon 走 Worker
+
+二选一：
+
+- **配置文件**（推荐，保活脚本会自动读）：`cp data/workers.conf.example data/workers.conf`，把 `WORKER_HOST` 换成你的 Worker 地址。`keepalive.sh` 检测到该文件后自动导出下面两个环境变量；删掉该文件即回滚直连。
+- **环境变量**：启动 daemon 前设置
+  ```bash
+  export MUSE_LB_HOST=<name>.<你的账号>.workers.dev
+  export MUSE_API_BASE=https://<name>.<你的账号>.workers.dev
+  ```
+
+沙盒里直连 workers.dev 通常也不通，`MUSE_PROXY` 保持沙盒出口代理不变，daemon 经代理连 Worker、Worker 再连 Meta。
+
+### 3. 过 checkpoint（首次必踩）
+
+刚接线时 daemon 能自动登录，但 mint token 可能被回 `403 … checkpoint`，然后陷入「登录 → 403 → 再登录」循环、反复往你邮箱发 OTP。**先停掉 daemon 止刷**，然后用你自己的浏览器打开 muse.ai 登录、过掉 checkpoint，再单次验证：
+
+```bash
+MUSE_LB_HOST=<name>.<你的账号>.workers.dev \
+MUSE_API_BASE=https://<name>.<你的账号>.workers.dev \
+node work/muse-rpc.cjs list   # 能拉到审批列表即全链路通
+```
+
+通了再常驻启动 daemon。之后会话靠自动续期维持，一般不用再过。
+
+### 4. systemd 常驻（可选）
+
+`systemd/muse-auto-approve.service.example` 是 unit 模板：复制为 `systemd/muse-auto-approve.service`，把路径和 Worker 地址换成你自己的，再按模板头部注释安装。容器重建会丢 `/etc` 下的 unit，需要保活脚本/hook 在重建后重新安装。
+
+> 风险提示：`allow_always` 是域名级**永久放行**；Workers 反代在 Cloudflare 条款里属灰色地带（禁止提供代理类服务），请用自己的账号、自行评估风险，不要把自己的 Worker 地址公开给他人共用。
+
 ## 目录结构
 
 ```
@@ -73,9 +123,17 @@ work/                    # 代码模块
 ├── proxy.cjs            #   统一网络层（直连 / 代理）
 ├── auto-approve.cjs     #   独立自动批准器
 └── paths.cjs            #   目录布局定义（三个目录只在这里拼路径）
+worker/                  # Cloudflare Workers 出口（直连不通时自建，见上文）
+├── muse-approver-worker.js   # 单目标反向代理（只转 4 条路径）
+└── wrangler.toml.example     # 部署配置模板
+systemd/
+└── muse-auto-approve.service.example  # systemd unit 模板
 data/                    # 持久化数据（不进版本库）
 ├── credentials.json     #   凭据（由 credentials.json.example 复制而来）
 ├── credentials.json.example
+├── workers.conf         #   自己的 Worker 地址（由 workers.conf.example 复制而来，不进版本库）
+├── workers.conf.example
+├── proxy.env            #   本机代理凭据（不进版本库）
 ├── cookies.json         #   会话（运行时生成）
 ├── muse-config.json     #   vmId 缓存（运行时生成）
 ├── token-last.json      #   最近一次 mint token 的时间（只记时间，token 本身不落盘）
@@ -135,6 +193,8 @@ log/                     # 日志（不进版本库）
 | `work/proxy.cjs` | 统一网络层：未设 `MUSE_PROXY` 时直连，设了则所有出网走该代理 |
 | `work/auto-approve.cjs` | 独立自动批准器（daemon 的精简前身；`--once` / `--loop` / `--dry`；不做 token touch、不自动登录，长期挂机请用 daemon） |
 | `work/paths.cjs` | 目录布局定义：`work/`（代码）、`data/`（持久化）、`log/`（日志） |
+| `worker/muse-approver-worker.js` | Cloudflare Workers 单目标反向代理：只转发 Noise WS、session、token、自动登录 4 条路径，其余 404 |
+| `systemd/muse-auto-approve.service.example` | systemd unit 模板（路径与 Worker 地址换成自己的） |
 
 `data/` 存放持久化数据，`log/` 存放日志，两者都在 `.gitignore` 中排除：
 `data/cookies.json`（会话）、`data/credentials.json`（凭据）、`data/muse-config.json`（vmId 缓存）、
@@ -204,10 +264,11 @@ log/                     # 日志（不进版本库）
 | 退出码 3 / `data/login.blocked` | 连续登录失败熔断：检查凭据、账号状态后运行 `node work/login-lib.cjs`，成功即解除 |
 | 退出码 2 + 中文提示 | 未配置凭据且无有效会话、凭据来源混用，或 `--decision` 非法：按提示修正 |
 | keepalive 不拉起 | 看 `log/keepalive.log`：`node not found` 请在 cron 行设 `NODE_BIN`；存在 `data/muse-daemon.stop` 或 `data/login.blocked` 时按设计不拉起 |
-| `fetch failed` / 连不上 | 网络不可达：若需代理请设置 `MUSE_PROXY`（如 `http://127.0.0.1:7890`）；直连环境请确认可正常访问 muse.ai |
+| `fetch failed` / 连不上 | 网络不可达：若需代理请设置 `MUSE_PROXY`（如 `http://127.0.0.1:7890`）；直连环境请确认可正常访问 muse.ai；直连与代理都不通时改走自建 Workers 出口（见上文） |
+| mint token `403 … checkpoint` 且反复发 OTP 邮件 | 账号触发了 checkpoint：先停 daemon 止刷，用自己浏览器登录 muse.ai 过掉 checkpoint，再单次 `node work/muse-rpc.cjs list` 验证后重启 daemon |
 | `sodium-native 未安装` | 运行 `npm install`（需要本机具备编译工具链或可用预编译包） |
 | 想全部拒绝而非批准 | `--decision deny_always`（危险操作，自行确认；拒绝失败不会回退成批准） |
 
 ## 免责声明
 
-本项目为协议逆向与自动化研究用途，仅对本账号自己的审批流生效。请遵守 muse.ai 的服务条款，自行评估使用风险；因使用本项目造成的任何后果由使用者自负。
+本项目为协议逆向与自动化研究用途，仅对本账号自己的审批流生效。请遵守 muse.ai 与 Cloudflare 的服务条款，自行评估使用风险；Workers 出口请部署在自己的账号上、不要共用或公开自己的地址。因使用本项目造成的任何后果由使用者自负。

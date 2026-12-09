@@ -43,7 +43,7 @@ async function discoverVmId() {
     } catch { /* 无缓存 -> 自动发现 */ }
   }
   // 2026-10-06 超时加固：沙箱直连可能被黑洞（无 RST、无响应），fetch 必须带超时，否则 daemon 永久挂起、保活也发现不了
-  const res = await fetch('https://muse.ai/api/session', { headers: { ...BROWSER_HDR, Cookie: cookiesHeader() }, signal: AbortSignal.timeout(15000) });
+  const res = await fetch(API_BASE + '/api/session', { headers: { ...BROWSER_HDR, Cookie: cookiesHeader() }, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw httpError('vmId auto-discovery failed: /api/session http ' + res.status + ' (unauthorized / invalid session?)', res.status, res.status === 401 ? 'AUTH_FAILED' : undefined);
   const j = await res.json();
   const vms = Array.isArray(j.vms) ? j.vms : [];
@@ -53,7 +53,8 @@ async function discoverVmId() {
   try { paths.writeSecret(CONFIG_PATH, JSON.stringify({ vmId: VM_ID, vmName: VM_NAME }, null, 2)); } catch {}
   console.error('vmId auto-discovered: ' + VM_ID);
 }
-const LB = 'hatch.metaaivm.com';
+const LB = process.env.MUSE_LB_HOST || 'hatch.metaaivm.com';
+const API_BASE = (process.env.MUSE_API_BASE || 'https://muse.ai').replace(/\/$/, '');
 const TOKEN_RETRY_MS = Math.max(0, parseInt(process.env.MUSE_TOKEN_RETRY_MS || '1200', 10) || 0);   // token 403 重试间隔（测试可调小）
 
 // 简易路由表（从 scripts/deps/muse-dep-2ksz.js 摘取常用项）
@@ -120,7 +121,7 @@ async function mintToken() {
   let res, txt;
   for (let i = 1; i <= 5; i++) {
     // 2026-10-06 超时加固：同 discoverVmId，直连黑洞时 fetch 会永久挂起
-    res = await fetch('https://muse.ai/api/hatch/token', {
+    res = await fetch(API_BASE + '/api/hatch/token', {
       method: 'POST',
       headers: { ...BROWSER_HDR, 'Cookie': cookiesHeader() },
       body: JSON.stringify({ vmAddress, vmName: VM_NAME }),

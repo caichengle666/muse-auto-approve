@@ -1,0 +1,6 @@
+# 把这个文件复制为同目录下的 wrangler.toml，name 改成你自己的 Worker 名，
+# 然后在 worker/ 目录里运行：npx wrangler deploy
+# 部署后地址形如 https://<name>.<你的账号>.workers.dev
+name = "muse-approver"
+main = "muse-approver-worker.js"
+compatibility_date = "2026-12-05"

@@ -22,3 +22,12 @@ data/.keepalive-blocked-noted
 data/*.tmp*
 # keepalive 读取的可选环境变量文件（可能含密码）
 .env
+
+# 本机出口配置（含自己的 Worker 地址 / 代理凭据，只提交 .example 模板）
+data/workers.conf
+data/proxy.env
+# 本机 systemd unit（含自己的 Worker 地址，只提交 .example 模板）
+systemd/muse-auto-approve.service
+# wrangler 本地配置与状态
+worker/wrangler.toml
+worker/.wrangler/

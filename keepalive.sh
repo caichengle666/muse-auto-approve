@@ -74,6 +74,17 @@ fi
 # 例：export MUSE_PROXY="http://127.0.0.1:7890"
 # （不设置则直连；也可以直接用 https_proxy 等环境变量，本脚本会自动沿用）
 export MUSE_PROXY="${MUSE_PROXY:-${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}}"
+# Cloudflare Workers 出口：data/workers.conf 存在时，daemon 改走自建 Workers 反向代理
+# （见 README「Workers 出口」；MUSE_PROXY 保持沙箱出口代理，删掉 workers.conf 即回滚直连）
+WORKERS_CONF="$ROOT/data/workers.conf"
+if [ -f "$WORKERS_CONF" ]; then
+  # shellcheck disable=SC1090
+  . "$WORKERS_CONF" # 内含 WORKER_HOST=<worker>.workers.dev
+  if [ -n "${WORKER_HOST:-}" ]; then
+    export MUSE_LB_HOST="$WORKER_HOST"
+    export MUSE_API_BASE="https://$WORKER_HOST"
+  fi
+fi
 
 # node 绝对路径：NODE_BIN > PATH 里的 node > nvm 安装的最高版本 > 常见安装位置
 if [ -z "${NODE_BIN:-}" ]; then

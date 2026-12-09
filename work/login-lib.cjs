@@ -31,6 +31,7 @@ const paths = require('./paths.cjs');
 const CRED_PATH = paths.CRED_PATH;
 const COOKIE_PATH = paths.COOKIE_PATH;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0';
+const API_BASE = (process.env.MUSE_API_BASE || 'https://muse.ai').replace(/\/$/, '');
 
 /* 凭据解析：env 优先 -> credentials.json；都缺失时抛 NO_CREDENTIALS */
 function resolveCredentials(opts = {}) {
@@ -110,7 +111,7 @@ async function login(opts = {}) {
     let res, lastErr;
     for (let i = 1; i <= 6; i++) {
       try {
-        res = await fetch('https://muse.ai' + p, {
+        res = await fetch(API_BASE + p, {
           method: 'POST', redirect: 'manual',
           headers: {
             'Content-Type': 'application/json', Accept: '*/*',

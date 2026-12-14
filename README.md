@@ -105,7 +105,7 @@ node work/muse-rpc.cjs list   # 能拉到审批列表即全链路通
 
 ### 4. systemd 常驻（可选）
 
-`systemd/muse-auto-approve.service.example` 是 unit 模板：复制为 `systemd/muse-auto-approve.service`，把路径和 Worker 地址换成你自己的，再按模板头部注释安装。容器重建会丢 `/etc` 下的 unit，需要保活脚本/hook 在重建后重新安装。
+`systemd/muse-auto-approve.service.example` 是 unit 模板：复制为 `systemd/muse-auto-approve.service`，把路径和 Worker 地址换成你自己的，再按模板头部注释安装。容器重建会丢 `/etc` 下的 unit，需要保活脚本/hook 在重建后重新安装（见下文「后台常驻」的 5 分钟 hook）。
 
 > 风险提示：`allow_always` 是域名级**永久放行**；Workers 反代在 Cloudflare 条款里属灰色地带（禁止提供代理类服务），请用自己的账号、自行评估风险，不要把自己的 Worker 地址公开给他人共用。
 
@@ -130,6 +130,8 @@ worker/                  # Cloudflare Workers 出口（直连不通时自建，�
 └── wrangler.toml.example     # 部署配置模板
 systemd/
 └── muse-auto-approve.service.example  # systemd unit 模板
+hooks/
+└── daemon-unit-watch.sh  # Muse 5 分钟轻量保活 hook：unit 丢失才唤醒 agent 重装
 data/                    # 持久化数据（不进版本库）
 ├── credentials.json     #   凭据（由 credentials.json.example 复制而来）
 ├── credentials.json.example
@@ -251,6 +253,7 @@ log/                     # 日志（不进版本库）
   - cron 里没有你 shell 的环境变量：凭据请用 `data/credentials.json`，或在项目根目录放 `.env`（`MUSE_USER=…`、`MUSE_PASSWORD=…`、`MUSE_PROXY=…`，`chmod 600`，已在 `.gitignore` 中）。
   - 只认本目录的 daemon（别处的克隆、编辑器打开该文件、`--once` 巡检都不算存活）；`flock` 防并发；进程在但心跳 `data/muse-daemon.heartbeat` 超过 30 分钟（`MUSE_KEEPALIVE_STALE_SEC`）没更新视为假死，杀掉重拉。
 - Windows：用「任务计划程序」新建任务，程序填 `node.exe`，参数填 `muse-daemon.cjs --loop 10000 --always --fallback-once`，起始位置填项目根目录；触发条件选「用户登录时」或「系统启动时」。
+- Muse 里可选加一层 5 分钟轻量 hook（`hooks/daemon-unit-watch.sh`）：systemd 托管时容器/VM 重建会丢 `/etc` 下的 unit，daemon 就此停摆；hook 每 5 分钟只做检测，正常静默零 token，unit 丢失/服务 inactive/心跳停滞超过 300 秒/`login.blocked` 时才唤醒 agent 重装 unit 并验证恢复（唤醒 30 分钟冷却防重复）。安装：复制到 `~/hooks/scripts/daemon-unit-watch.sh` 后在 Muse 注册 hook（poll 300s），唤醒指令写明重装步骤（先停旧进程防重复轮询、从 `systemd/` 模板重装、`enable --now`、验证心跳 pending 0、报告停机时长与 pid；`login.blocked` 只报告不重试）。实测（2026-12-13/14，VM 约每 2 小时重启一次）：无 hook 时三次停机 10/57/35 分钟（每小时 cron 兜底），加 hook 后七次为 3/6/3/58/3/2.7/3.7 分钟；58 分钟那次是 VM 重启把 hook 轮询本身也暂停了近一小时，所以每小时 cron 兜底建议保留作第二层。
 
 ## 停止
 

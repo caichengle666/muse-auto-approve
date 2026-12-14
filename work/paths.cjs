@@ -25,6 +25,27 @@ const LOG_DIR = process.env.MUSE_LOG_DIR ? path.resolve(process.env.MUSE_LOG_DIR
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
+/* 直接跑 node 时也从 data/workers.conf 补 MUSE_LB_HOST / MUSE_API_BASE，
+ * 只在环境变量未设置时生效，keepalive.sh / systemd / 手动 env 优先。
+ * 测试时 MUSE_DATA_DIR 指向临时目录，那里没有 workers.conf，所以不影响离线测试。 */
+function loadWorkerConf() {
+  try {
+    const conf = path.join(DATA_DIR, 'workers.conf');
+    if (!fs.existsSync(conf)) return;
+    const lines = fs.readFileSync(conf, 'utf8').split('\n');
+    const kv = {};
+    for (const line of lines) {
+      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line);
+      if (m) kv[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+    }
+    const host = kv.WORKER_HOST || kv.MUSE_LB_HOST || '';
+    if (host && !process.env.MUSE_LB_HOST) process.env.MUSE_LB_HOST = host;
+    if (kv.MUSE_API_BASE && !process.env.MUSE_API_BASE) process.env.MUSE_API_BASE = kv.MUSE_API_BASE;
+    else if (host && !process.env.MUSE_API_BASE) process.env.MUSE_API_BASE = 'https://' + host;
+  } catch {}
+}
+loadWorkerConf();
+
 /* 敏感文件写入：先写同目录临时文件（0600）再 rename，既不会被同机其他用户读到，也不会因进程被杀留下半个文件 */
 function writeSecret(p, content) {
   const tmp = p + '.tmp' + process.pid + '.' + Date.now();
@@ -71,4 +92,5 @@ module.exports = {
 
   writeSecret,
   pruneBackups,
+  loadWorkerConf,
 };
